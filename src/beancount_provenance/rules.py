@@ -68,7 +68,7 @@ def pad_synthesised(entries: Iterable[Any]) -> Callable[[Any], bool]:
     return is_synthesised
 
 
-def count_gaps(entries: Iterable[Any]) -> dict[str, int]:
+def count_gaps(entries: Iterable[Any]) -> dict[str, int]:  # noqa: C901
     """Count transactions missing provenance, payee and narration; `balance` assertions
     missing provenance; and entries of either kind marked `legacy`.
 
