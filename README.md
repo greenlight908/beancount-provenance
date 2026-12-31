@@ -3,7 +3,7 @@
 Two pre-commit hooks for Beancount ledgers:
 
 - **`check-beancount-provenance`** fails if a **ledger gains a transaction nobody can trace**:
-  one with no `source` or `script` metadata, no payee, or no narration.
+  one with no `script` metadata naming what wrote it, no payee, or no narration.
 - **`check-beancount-invariants`** fails if the ledger breaks one of three structural rules
   (see [Invariants](#invariants)).
 
@@ -26,10 +26,12 @@ The ledger declares its backlog and the count may only shrink:
 - **Balance assertions too.** A `balance` with no `source`/`script` is counted as its own
   `balance` metric (undeclared baseline 0, like `legacy`); the backfill stamps them as well.
   `pad` directives are exempt: they are derived from the assertion that follows them.
-- **An agent names itself.** An entry whose `source` names an AI agent (Claude, Codex,
-  ChatGPT, Gemini) but has no `script` is counted as `agent_unscripted` (undeclared baseline
-  0). The `source` says where the data came from; an agent also sets `script` to say who
-  wrote the entry (`script: "claude-code"`).
+- **Every entry names its writer.** A transaction or `balance` with a real `source` but no
+  `script` is counted as `unscripted` (undeclared baseline 0). The `source` says where the
+  data came from; `script` says what wrote the entry: an importer's file name, an agent
+  (`script: "claude-code"`), or `script: "manual"` when a person typed it. `script` alone
+  passes. Older entries are held by the declared count, never exempted by date. This
+  replaced `agent_unscripted` in v0.8.0, which saw only a `source` naming a known agent.
 - **Per transaction**, not per posting.
 - **Only pad-generated `P` transactions are exempt.** The ones beancount generates from a
   `pad` carry no metadata of their own; the `balance` assertion behind them is what has a
@@ -66,7 +68,7 @@ Each has a reviewed escape hatch, metadata carrying a free-text reason:
 ```yaml
 repos:
   - repo: https://github.com/greenlight908/beancount-provenance
-    rev: <commit sha>  # v0.7.0
+    rev: <commit sha>  # v0.8.0
     hooks:
       - id: check-beancount-invariants
       - id: check-beancount-provenance
@@ -100,7 +102,8 @@ script = "{imported_with_file}"  # optional; dropped if its key is absent
 First match wins; no match (or no config) gives `source: "legacy"`. Every stamp adds
 `provenance: "inferred <date> by beancount-provenance backfill rule <id>"`. It plans by
 default and writes only with `--apply`; a blank `source`/`script` key already present is
-refused for a human. Then set the `provenance` baseline to 0 and declare `legacy`.
+refused for a human. Then set the `provenance` baseline to 0 and declare `legacy`,
+and `unscripted` if any rule stamps a `source` with no `script`.
 
 ## Prior art
 

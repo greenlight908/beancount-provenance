@@ -5,7 +5,6 @@ Pure functions over loaded entries, so each rule is testable without a filesyste
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -17,7 +16,7 @@ from beancount.core import data, flags
 # is an attribute of provenance, not a substitute for wasDerivedFrom/wasGeneratedBy).
 PROVENANCE_KEYS = ("source", "script")
 
-METRICS = ("provenance", "payee", "narration", "legacy", "balance", "agent_unscripted")
+METRICS = ("provenance", "payee", "narration", "legacy", "balance", "unscripted")
 
 # `source: "legacy"` with no `script` is the explicit "unknown" a backfill writes where an
 # entry records no evidence of its origin (mike.dotfiles ADR 0014). It is not a gap, but
@@ -27,14 +26,13 @@ LEGACY_SOURCE = "legacy"
 # Metrics whose undeclared baseline means 0 rather than "unmeasured". Zero is the
 # strictest value, so the default can only fail a ledger, never hide anything; and a
 # ledger that has never written `legacy` need not declare it.
-DEFAULT_ZERO = frozenset({"legacy", "balance", "agent_unscripted"})
+DEFAULT_ZERO = frozenset({"legacy", "balance", "unscripted"})
 
-# A `source` naming an AI agent ("Pasted text via Claude ...", "pasted into claude") says
-# where the data came from but not who wrote the entry. An agent sets `script` too
-# (mike.dotfiles Ledger Provenance Policy P5), so such an entry with no `script` is counted
-# as `agent_unscripted`. It is still provenance, never a `provenance` gap. The category is
-# "an agent wrote it", so it names agents, not one vendor; extend the list, never narrow it.
-AGENT_SOURCE = re.compile(r"\b(claude|codex|chatgpt|gemini)\b", re.IGNORECASE)
+# `script` names what wrote the entry, so every entry carries one: an importer or tool its
+# file, an agent itself, and `"manual"` when a person typed it (mike.dotfiles Ledger
+# Provenance Policy P5). A real `source` with no `script` is counted as `unscripted`. It is
+# still provenance, never a `provenance` gap. The rule asks only whether `script` is there:
+# guessing the writer from the wording of `source` missed any agent that did not name itself.
 
 # `<date> custom "wnd-baseline" "<metric>" "<count>"` in the ledger.
 BASELINE_DIRECTIVE = "wnd-baseline"
@@ -48,8 +46,16 @@ def _is_legacy(meta: dict[str, Any]) -> bool:
     return _blank(meta.get("script")) and str(meta.get("source")).strip() == LEGACY_SOURCE
 
 
-def _is_agent_unscripted(meta: dict[str, Any]) -> bool:
-    return _blank(meta.get("script")) and bool(AGENT_SOURCE.search(str(meta.get("source") or "")))
+def _origin_gap(meta: dict[str, Any], untraceable: str) -> str | None:
+    """The one origin metric an entry counts under, or None if it names its writer.
+
+    `untraceable` is the metric for an entry with neither key: it differs by entry kind.
+    """
+    if not _blank(meta.get("script")):
+        return None
+    if _blank(meta.get("source")):
+        return untraceable
+    return "legacy" if _is_legacy(meta) else "unscripted"
 
 
 def pad_synthesised(entries: Iterable[Any]) -> Callable[[Any], bool]:
@@ -68,9 +74,9 @@ def pad_synthesised(entries: Iterable[Any]) -> Callable[[Any], bool]:
     return is_synthesised
 
 
-def count_gaps(entries: Iterable[Any]) -> dict[str, int]:  # noqa: C901
+def count_gaps(entries: Iterable[Any]) -> dict[str, int]:
     """Count transactions missing provenance, payee and narration; `balance` assertions
-    missing provenance; and entries of either kind marked `legacy`.
+    missing provenance; and entries of either kind marked `legacy` or `unscripted`.
 
     Per transaction, not per posting: provenance describes the entry's origin. The
     transactions beancount synthesises from a `Pad` at load time carry no metadata of
@@ -85,23 +91,13 @@ def count_gaps(entries: Iterable[Any]) -> dict[str, int]:  # noqa: C901
         if isinstance(entry, data.Balance):
             # An assertion is the reconciliation authority; its source is the statement
             # (mike.dotfiles ADR 0007, P2). It has no payee or narration.
-            meta = entry.meta or {}
-            if all(_blank(meta.get(key)) for key in PROVENANCE_KEYS):
-                gaps["balance"] += 1
-            elif _is_legacy(meta):
-                gaps["legacy"] += 1
-            if _is_agent_unscripted(meta):
-                gaps["agent_unscripted"] += 1
+            if metric := _origin_gap(entry.meta or {}, "balance"):
+                gaps[metric] += 1
             continue
         if not isinstance(entry, data.Transaction) or is_pad(entry):
             continue
-        meta = entry.meta or {}
-        if all(_blank(meta.get(key)) for key in PROVENANCE_KEYS):
-            gaps["provenance"] += 1
-        elif _is_legacy(meta):
-            gaps["legacy"] += 1
-        if _is_agent_unscripted(meta):
-            gaps["agent_unscripted"] += 1
+        if metric := _origin_gap(entry.meta or {}, "provenance"):
+            gaps[metric] += 1
         if _blank(entry.payee):
             gaps["payee"] += 1
         if _blank(entry.narration):

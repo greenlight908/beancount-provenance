@@ -81,10 +81,10 @@ class TestCounting:
         Counting it made every booked meter statement raise the gap count
         (mike.dotfiles#3743: 261 of mike.accounts' gaps were pads).
         """
-        body = '\n2010-01-02 pad Assets:Cash Equity:Opening\n2010-01-03 balance Assets:Cash 50.00 GBP\n  source: "statement"\n'
+        body = '\n2010-01-02 pad Assets:Cash Equity:Opening\n2010-01-03 balance Assets:Cash 50.00 GBP\n  source: "statement"\n  script: "manual"\n'
         entries = load(tmp_path, body)
         assert any(getattr(e, "flag", None) == "P" for e in entries), "control: the pad must have been expanded"
-        assert count_gaps(entries) == {"provenance": 0, "payee": 0, "narration": 0, "legacy": 0, "balance": 0, "agent_unscripted": 0}
+        assert count_gaps(entries) == {"provenance": 0, "payee": 0, "narration": 0, "legacy": 0, "balance": 0, "unscripted": 0}
 
     def test_a_hand_written_p_transaction_is_a_gap(self, tmp_path: Path):
         """Policy P1: only a `Pad`'s synthesised `P` is exempt, not any `P`-flagged entry.
@@ -114,7 +114,7 @@ class TestBaselines:
         assert read_baselines(entries) == {}
 
 
-GAPS = {"provenance": 10, "payee": 3, "narration": 0, "legacy": 0, "balance": 0, "agent_unscripted": 0}
+GAPS = {"provenance": 10, "payee": 3, "narration": 0, "legacy": 0, "balance": 0, "unscripted": 0}
 # Baselines as a ledger that never adopted `legacy` declares them.
 DECLARED = {"provenance": 10, "payee": 3, "narration": 0}
 
@@ -193,37 +193,63 @@ class TestBalance:
         assert [(r["metric"], r["delta"]) for r in verdict["grown"]] == [("balance", 2)]
 
 
-class TestAgentUnscripted:
-    """P5: an agent-written entry names its source AND sets `script` (mike.dotfiles policy P5).
+class TestUnscripted:
+    """P5: every entry names what wrote it in `script`, `"manual"` when a person typed it.
 
-    A `source` naming an agent ("Pasted text via Claude ...") with no `script` is still
-    provenance, so it is not a `provenance` gap; it is counted on its own.
+    A `source` with no `script` is still provenance, so it is not a `provenance` gap; it
+    is counted on its own, whatever the `source` says.
     """
 
-    def test_an_agent_source_without_script_counts(self, tmp_path: Path):
+    def test_a_source_without_script_counts(self, tmp_path: Path):
+        """The hole this closes: an agent's `source` that names no agent."""
+        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "Mike, chat 2010-01-02"\n'))
+        gaps = count_gaps(entries)
+        assert (gaps["provenance"], gaps["unscripted"]) == (0, 1)
+
+    def test_a_source_naming_an_agent_still_counts(self, tmp_path: Path):
+        """What the former `agent_unscripted` metric caught is not lost."""
         entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "Pasted text via Claude 2010-01-02"\n'))
+        assert count_gaps(entries)["unscripted"] == 1
+
+    def test_script_manual_does_not_count(self, tmp_path: Path):
+        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "receipt"\n  script: "manual"\n'))
+        assert count_gaps(entries)["unscripted"] == 0
+
+    def test_a_blank_script_counts(self, tmp_path: Path):
+        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "receipt"\n  script: "  "\n'))
+        assert count_gaps(entries)["unscripted"] == 1
+
+    def test_a_script_without_source_is_not_a_gap(self, tmp_path: Path):
+        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  script: "importer.py"\n'))
+        assert set(count_gaps(entries).values()) == {0}
+
+    def test_legacy_is_counted_once_as_legacy(self, tmp_path: Path):
+        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "legacy"\n') + '\n2010-01-03 balance Assets:Cash -1.00 GBP\n  source: "legacy"\n')
         gaps = count_gaps(entries)
-        assert (gaps["provenance"], gaps["agent_unscripted"]) == (0, 1)
+        assert (gaps["legacy"], gaps["unscripted"]) == (2, 0)
 
-    def test_an_agent_source_with_script_does_not_count(self, tmp_path: Path):
-        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "pasted into claude"\n  script: "claude-code"\n'))
-        assert count_gaps(entries)["agent_unscripted"] == 0
-
-    def test_a_non_agent_source_does_not_count(self, tmp_path: Path):
-        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "bank statement 2010-01"\n'))
-        assert count_gaps(entries)["agent_unscripted"] == 0
-
-    def test_codex_is_an_agent_too(self, tmp_path: Path):
-        """The category is "an agent wrote it", not one vendor."""
-        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food", '  source: "statement via Codex"\n'))
-        assert count_gaps(entries)["agent_unscripted"] == 1
-
-    def test_a_balance_with_an_agent_source_and_no_script_counts(self, tmp_path: Path):
-        entries = load(tmp_path, '\n2010-01-03 balance Assets:Cash 0.00 GBP\n  source: "pasted into claude"\n')
+    def test_an_entry_with_neither_key_is_only_a_provenance_or_balance_gap(self, tmp_path: Path):
+        entries = load(tmp_path, txn("2010-01-02", "Tesco", "Food") + "\n2010-01-03 balance Assets:Cash -1.00 GBP\n")
         gaps = count_gaps(entries)
-        assert (gaps["balance"], gaps["agent_unscripted"]) == (0, 1)
+        assert (gaps["provenance"], gaps["balance"], gaps["unscripted"]) == (1, 1, 0)
 
-    def test_an_undeclared_agent_unscripted_baseline_is_zero(self):
-        verdict = evaluate({**GAPS, "agent_unscripted": 1}, dict(DECLARED))
+    def test_a_balance_with_a_source_and_no_script_counts(self, tmp_path: Path):
+        entries = load(tmp_path, '\n2010-01-03 balance Assets:Cash 0.00 GBP\n  source: "statement"\n')
+        gaps = count_gaps(entries)
+        assert (gaps["balance"], gaps["unscripted"]) == (0, 1)
+
+    def test_an_undeclared_unscripted_baseline_is_zero(self):
+        verdict = evaluate({**GAPS, "unscripted": 1}, dict(DECLARED))
         assert verdict["missing"] == []
-        assert [(r["metric"], r["delta"]) for r in verdict["grown"]] == [("agent_unscripted", 1)]
+        assert [(r["metric"], r["delta"]) for r in verdict["grown"]] == [("unscripted", 1)]
+
+    def test_a_declared_unscripted_baseline_holds_and_slack_fails(self, tmp_path: Path):
+        body = txn("2010-01-02", "Tesco", "Food", '  source: "receipt"\n')
+        declared = '\n2010-01-05 custom "wnd-baseline" "{m}" "{n}"\n'
+        zeros = "".join(declared.format(m=m, n=0) for m in ("provenance", "payee", "narration"))
+        verdicts = []
+        for n in (1, 2):
+            entries = load(tmp_path, body + zeros + declared.format(m="unscripted", n=n))
+            verdicts.append(evaluate(count_gaps(entries), read_baselines(entries)))
+        assert [v["ok"] for v in verdicts] == [True, False]
+        assert [(r["metric"], r["delta"]) for r in verdicts[1]["slack"]] == [("unscripted", -1)]
