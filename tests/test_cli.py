@@ -23,6 +23,7 @@ option "operating_currency" "GBP"
 
 2010-01-02 * "Tesco" "Food"
   source: "statement"
+  script: "manual"
   Assets:Cash  -1.00 GBP
   Expenses:Food  1.00 GBP
 
@@ -49,7 +50,7 @@ def test_holding_at_baseline_exits_zero(tmp_path, capsys):
     code, out = run(tmp_path, LEDGER + BASELINES, capsys)
     assert code == 0
     assert out["ok"] is True
-    assert out["counts"] == {"provenance": 1, "payee": 0, "narration": 0, "legacy": 0, "balance": 0, "agent_unscripted": 0}
+    assert out["counts"] == {"provenance": 1, "payee": 0, "narration": 0, "legacy": 0, "balance": 0, "unscripted": 0}
 
 
 def test_a_new_unstamped_transaction_exits_one(tmp_path, capsys):
@@ -58,6 +59,20 @@ def test_a_new_unstamped_transaction_exits_one(tmp_path, capsys):
     code, out = run(tmp_path, LEDGER + extra + BASELINES, capsys)
     assert code == 1
     assert out["grown"][0]["metric"] == "provenance"
+
+
+CHAT_ENTRY = '\n2010-01-04 * "Argos" "Kettle"\n  source: "Mike, chat 2010-01-04"\n{script}  Assets:Cash  -1.00 GBP\n  Expenses:Food  1.00 GBP\n'
+
+
+def test_a_new_entry_with_a_source_but_no_script_exits_one(tmp_path, capsys):
+    code, out = run(tmp_path, LEDGER + CHAT_ENTRY.format(script="") + BASELINES, capsys)
+    assert code == 1
+    assert [(r["metric"], r["delta"]) for r in out["grown"]] == [("unscripted", 1)]
+
+
+def test_the_same_entry_with_script_manual_exits_zero(tmp_path, capsys):
+    code, _ = run(tmp_path, LEDGER + CHAT_ENTRY.format(script='  script: "manual"\n') + BASELINES, capsys)
+    assert code == 0
 
 
 def test_a_missing_baseline_exits_one_with_lines_that_parse(tmp_path, capsys):

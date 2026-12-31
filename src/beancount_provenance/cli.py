@@ -19,13 +19,15 @@ from . import __version__
 from .rules import count_gaps, evaluate, read_baselines
 
 _EPILOG = """\
-Every transaction carries a non-empty `source` or `script`, a payee and a narration.
+Every transaction carries a non-empty `script` (`"manual"` for a person), a payee and a narration.
 The historical backlog is declared in the ledger and may only shrink:
 
   2026-10-31 custom "wnd-baseline" "provenance" "0"
   2026-10-31 custom "wnd-baseline" "payee" "0"
   2026-10-31 custom "wnd-baseline" "narration" "0"
+  2026-10-31 custom "wnd-baseline" "unscripted" "0"
 
+`unscripted` counts entries with a `source` but no `script`; undeclared it is 0.
 A baseline above the count fails too: lower it in the same change.
 """
 
